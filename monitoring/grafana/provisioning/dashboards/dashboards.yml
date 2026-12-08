@@ -1,0 +1,16 @@
+# =============================================================================
+# Proveedor de dashboards: Grafana carga todos los JSON de la carpeta
+# /var/lib/grafana/dashboards (montada desde monitoring/grafana/dashboards).
+# Los JSON se generan con monitoring/grafana/generar_dashboards.py.
+# =============================================================================
+apiVersion: 1
+
+providers:
+  - name: andysmotors-eft
+    folder: AndysMotors · EFT     # carpeta visible en Grafana > Dashboards
+    type: file
+    disableDeletion: true         # nadie borra un dashboard por error en la defensa
+    allowUiUpdates: true          # se puede ajustar en la UI (y exportar el JSON)
+    updateIntervalSeconds: 30     # si cambia el JSON en disco, se recarga solo
+    options:
+      path: /var/lib/grafana/dashboards

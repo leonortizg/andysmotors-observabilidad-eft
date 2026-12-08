@@ -1,0 +1,95 @@
+# =============================================================================
+# docker-compose.yml - Stack de observabilidad Open Source · Andys Motors EFT
+# -----------------------------------------------------------------------------
+# Corre en la MISMA EC2 que el entorno del caso (t3.medium, 4 GB RAM):
+#   8 contenedores del caso + 3 de este stack = 11 contenedores.
+#
+#   cd ~/andysmotors-observabilidad-eft/monitoring
+#   docker compose up -d
+#
+# Por que network_mode: host (README §4.1):
+#   - Los /metrics del caso estan publicados en los puertos del host
+#     (8081-8086, 8404). Con red de host, "localhost" del contenedor es la EC2
+#     y no hay que conectar Prometheus a la red "andys" ni fijar IP privadas.
+#   - node_exporter DEBE ver la red y los procesos reales de la instancia, no
+#     los de un contenedor aislado.
+#   - Costo: ningun puerto se publica "por" Docker; el acceso externo a 3000
+#     y 9090 lo controla SOLO el Security Group (abierto unicamente a mi IP).
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # Prometheus: recolecta (pull) las metricas cada 15 s y evalua las reglas.
+  # ---------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.55.1          # version fija: reproducible
+    container_name: obs-prometheus
+    network_mode: host
+    restart: unless-stopped
+    user: "65534:65534"                      # nobody: sin privilegios de root
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # ROTACION DE DATOS (IL 2.1): se borra lo mas antiguo al cumplirse
+      # cualquiera de los dos limites. 7 dias cubren la simulacion y su
+      # analisis; 2 GB protegen el disco raiz de 8-30 GB de la instancia.
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=2GB
+      # Permite recargar la configuracion sin reiniciar:
+      #   curl -X POST http://localhost:9090/-/reload
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus_datos:/prometheus          # TSDB persistente entre reinicios
+    mem_limit: 768m                          # techo para no dejar sin RAM al caso
+
+  # ---------------------------------------------------------------------------
+  # node_exporter: CPU, memoria, disco y red de la EC2 (puerto 9100).
+  # ---------------------------------------------------------------------------
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: obs-node-exporter
+    network_mode: host
+    pid: host                                # ve los procesos reales del host
+    restart: unless-stopped
+    command:
+      - --path.rootfs=/host                  # lee /proc, /sys y / del host
+      # Ignora los puntos de montaje virtuales de Docker para que el panel de
+      # disco muestre solo el volumen EBS raiz.
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($|/)
+    volumes:
+      - /:/host:ro,rslave
+    mem_limit: 64m
+
+  # ---------------------------------------------------------------------------
+  # Grafana: visualizacion. Datasources y los 3 dashboards se cargan solos
+  # (provisioning) al arrancar: el despliegue es reproducible desde Git.
+  # ---------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: obs-grafana
+    network_mode: host                       # escucha en :3000 de la EC2
+    restart: unless-stopped
+    environment:
+      # La clave se toma del .env (no versionado). Ver .env.example.
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Defina GRAFANA_ADMIN_PASSWORD en .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/02-negocio.json
+      # Zona horaria de la defensa: las horas coinciden con la bitacora.
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: America/Santiago
+      # El datasource CloudWatch usa el rol de la instancia (LabInstanceProfile),
+      # sin llaves de acceso en archivos.
+      AWS_REGION: us-east-1
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_datos:/var/lib/grafana
+    depends_on: [prometheus]
+    mem_limit: 384m
+
+volumes:
+  prometheus_datos:
+  grafana_datos:

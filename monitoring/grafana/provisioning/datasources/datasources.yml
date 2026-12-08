@@ -1,0 +1,28 @@
+# =============================================================================
+# Datasources de Grafana (aprovisionados al arrancar el contenedor)
+# =============================================================================
+apiVersion: 1
+
+datasources:
+  # Fuente principal: Prometheus en la misma EC2 (Grafana usa red de host).
+  - name: Prometheus
+    uid: prometheus              # uid fijo: los dashboards lo referencian
+    type: prometheus
+    access: proxy                # el navegador no habla con Prometheus: lo hace Grafana
+    url: http://localhost:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s          # = scrape_interval; evita "huecos" en rate()
+      httpMethod: POST           # consultas largas (perdida en CLP) sin limite de URL
+
+  # Fuente secundaria: CloudWatch (costo real de la API en el dashboard de
+  # Costos y Perdidas). authType "default" = cadena por defecto del SDK, que en
+  # la EC2 resuelve al rol LabRole del LabInstanceProfile. Sin llaves.
+  - name: CloudWatch
+    uid: cloudwatch
+    type: cloudwatch
+    editable: false
+    jsonData:
+      authType: default
+      defaultRegion: us-east-1

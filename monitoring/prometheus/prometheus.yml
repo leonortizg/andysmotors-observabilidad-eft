@@ -1,0 +1,109 @@
+# =============================================================================
+# prometheus.yml - Andys Motors · EFT ADY1103 (INC-2026-1114)
+# -----------------------------------------------------------------------------
+# Ubicacion en la EC2: ~/andysmotors-observabilidad-eft/monitoring/prometheus/
+# Montado en el contenedor como /etc/prometheus/prometheus.yml (solo lectura).
+#
+# Decision de red (README §4.1): Prometheus corre con network_mode: host.
+# Asi "localhost" dentro del contenedor ES la instancia EC2 y los puertos que
+# publica el docker-compose del caso (8081-8086, 8404) y node_exporter (9100)
+# se leen sin depender de la red interna "andys" de Docker ni de la IP privada.
+#
+# Ningun valor de este archivo es una credencial.
+# =============================================================================
+
+global:
+  # Cada cuanto se leen los /metrics. 15 s permite ver una falla en el panel
+  # en menos de 1 minuto (SLO de deteccion <= 5 min) sin cargar la instancia.
+  scrape_interval: 15s
+  # Tiempo maximo de una lectura. Debe ser menor que scrape_interval.
+  # Con db_lenta las APIs siguen respondiendo /metrics rapido (no toca la BD).
+  scrape_timeout: 10s
+  # Cada cuanto se evaluan las reglas de grabacion y de alerta (rules/).
+  evaluation_interval: 15s
+  # Etiquetas fijas que viajan con cada serie: identifican el caso y el
+  # entorno (coinciden con la taxonomia FinOps Entorno/Proyecto de la EP4).
+  external_labels:
+    empresa: andysmotors
+    entorno: laboratorio
+
+# Reglas de grabacion (pre-calculan p95, tasa de error, brecha de negocio y
+# perdida en CLP) y reglas de alerta (umbrales SLO). Ver rules/*.yml.
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  # ---------------------------------------------------------------------------
+  # 1. Prometheus se observa a si mismo (salud del propio stack: series en
+  #    memoria, duracion de las lecturas, reglas fallidas).
+  # ---------------------------------------------------------------------------
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          capa: monitoreo
+
+  # ---------------------------------------------------------------------------
+  # 2. node_exporter: CPU, memoria, disco y red de la instancia EC2.
+  #    Es la metrica de infraestructura que el post-mortem SI tenia (CPU < 46%)
+  #    y que por si sola no explicaba el incidente; se mantiene como contexto.
+  # ---------------------------------------------------------------------------
+  - job_name: node
+    static_configs:
+      - targets: ["localhost:9100"]
+        labels:
+          capa: infraestructura
+          host: andys-motors          # nombre de la EC2 (tag Name)
+
+  # ---------------------------------------------------------------------------
+  # 3. Las seis plataformas del caso. Un solo job con varias targets:
+  #    - Todas exponen las mismas metricas RED (http_requests_total,
+  #      http_request_duration_seconds) y la etiqueta "servicio" la pone la
+  #      propia aplicacion (prom-client setDefaultLabels), por eso NO se agrega
+  #      aqui: duplicarla generaria el conflicto exported_servicio.
+  #    - La etiqueta "capa" separa aplicacion de proveedor externo para los
+  #      paneles (el gateway simula a un tercero que no controlamos).
+  # ---------------------------------------------------------------------------
+  - job_name: andysmotors
+    metrics_path: /metrics
+    # Limite de seguridad contra explosion de cardinalidad: si una plataforma
+    # empezara a exponer ids en las etiquetas, la lectura falla y se nota en
+    # el panel "Targets" en vez de llenar la memoria de la t3.medium.
+    sample_limit: 10000
+    static_configs:
+      - targets:
+          - localhost:8081   # web     - sitio publico (catalogo, contacto, agendar)
+          - localhost:8082   # stock   - inventario por sucursal
+          - localhost:8083   # agenda  - agendamientos solicitados vs confirmados
+          - localhost:8084   # crm     - oportunidades creadas vs vinculadas
+          - localhost:8085   # pagos   - pagos por resultado y monto transado
+        labels:
+          capa: aplicacion
+      - targets:
+          - localhost:8086   # gateway - proveedor externo de pagos (tercero)
+        labels:
+          capa: proveedor_externo
+    # Se descartan las series de /metrics y /health en la ingesta: son trafico
+    # de monitoreo, no de clientes, y distorsionan la tasa y el p95 reales.
+    metric_relabel_configs:
+      - source_labels: [__name__, route]
+        regex: "http_request.*;/(metrics|health)"
+        action: drop
+
+  # ---------------------------------------------------------------------------
+  # 4. HAProxy: la vista del balanceador (exporter nativo en :8404/metrics).
+  #    Es la capa que en el incidente mostraba "todo verde"; se recolecta para
+  #    demostrar en el dashboard que un backend UP no implica negocio sano.
+  # ---------------------------------------------------------------------------
+  - job_name: haproxy
+    static_configs:
+      - targets: ["localhost:8404"]
+        labels:
+          capa: borde
+    # El exporter de HAProxy expone cientos de series por proxy; se conservan
+    # solo las que usa el dashboard (estado de backends y respuestas por codigo)
+    # para controlar el uso de disco y de memoria.
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "haproxy_(backend_status|backend_active_servers|backend_http_responses_total|frontend_http_requests_total|backend_response_time_average_seconds)"
+        action: keep

@@ -1,0 +1,233 @@
+# =============================================================================
+# rules/andysmotors.yml - Reglas de grabacion y de alerta · Andys Motors EFT
+# -----------------------------------------------------------------------------
+# 1) REGLAS DE GRABACION (recording rules)
+#    Pre-calculan cada 15 s las expresiones pesadas (histogram_quantile, ratios,
+#    perdida en CLP). Los dashboards leen una serie ya agregada en vez de
+#    recalcular sobre todos los buckets en cada refresco: menos CPU en la
+#    t3.medium y la misma definicion de SLI en paneles y alertas.
+#    Convencion de nombres de Prometheus:  nivel:metrica:operacion
+#
+# 2) REGLAS DE ALERTA
+#    Traducen los SLO/SLA del post-mortem (seccion 2.3) a condiciones. Se ven
+#    en Prometheus > Alerts (PENDING -> FIRING) y alimentan la semaforizacion
+#    de Grafana. La notificacion a soporte se hace por CloudWatch + SNS
+#    (README §4.3); aqui no se despliega Alertmanager para no duplicar canal.
+#
+# Parametros economicos (POST-MORTEM §4.2), usados como constantes:
+#   agendamiento perdido  = 1.332.000 x 0,21 = CLP   279.720
+#   oportunidad huerfana  = 1.332.000 x 0,14 = CLP   186.480
+#   reserva no pagada     = 1.332.000 x 0,85 = CLP 1.132.200
+#   rechazo normal de pagos = 4 %   ·   abandono tras pago fallido = 22 %
+# =============================================================================
+
+groups:
+  # ---------------------------------------------------------------------------
+  # SLI tecnicos (RED) por plataforma. Ventana 5m: suaviza el ruido de pocas
+  # peticiones por segundo del laboratorio y responde en 1-2 min a una falla.
+  # ---------------------------------------------------------------------------
+  - name: andys_sli_tecnicos
+    interval: 15s
+    rules:
+      # Tasa de peticiones de clientes (req/s) por plataforma.
+      - record: andys:http_requests:rate5m
+        expr: sum by (servicio) (rate(http_requests_total{job="andysmotors"}[5m]))
+
+      # Proporcion de respuestas 5xx (SLI de disponibilidad = 1 - esto).
+      # Los 402 de pagos rechazados NO cuentan: es una respuesta de negocio
+      # valida, se mide aparte en andys:pagos_fallidos:ratio2m.
+      # "or ... * 0" entrega 0 (y no "sin datos") cuando no hubo ningun 5xx:
+      # sin esto el panel de disponibilidad queda vacio justo cuando todo va bien.
+      - record: andys:http_errores_5xx:ratio5m
+        expr: |
+          (
+            sum by (servicio) (rate(http_requests_total{job="andysmotors",status_code=~"5.."}[5m]))
+            or
+            sum by (servicio) (rate(http_requests_total{job="andysmotors"}[5m])) * 0
+          )
+          /
+          sum by (servicio) (rate(http_requests_total{job="andysmotors"}[5m]))
+
+      # Disponibilidad tecnica (SLO >= 99,5 %, SLA >= 99,0 %).
+      - record: andys:disponibilidad:ratio5m
+        expr: 1 - andys:http_errores_5xx:ratio5m
+
+      # Latencia p95 por plataforma (SLO <= 2 s, SLA <= 3 s).
+      # sum by (servicio, le) ANTES de histogram_quantile: se agregan los
+      # buckets de todas las rutas/metodos y se calcula un solo cuantil.
+      - record: andys:http_latencia_p95:5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (servicio, le) (rate(http_request_duration_seconds_bucket{job="andysmotors"}[5m])))
+
+      # Latencia p95 de las dependencias (lo que tarda OTRA plataforma o el
+      # proveedor externo en responder). Aisla "el problema es del gateway".
+      - record: andys:dependencia_latencia_p95:5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (servicio, destino, le) (rate(dependencia_request_duration_seconds_bucket[5m])))
+
+  # ---------------------------------------------------------------------------
+  # SLI de negocio. Ventana 2m: la deteccion temprana es el objetivo central
+  # (el post-mortem tardo 3 h 08 min). Con trafico de pocas req/s, 2m todavia
+  # contiene decenas de eventos.
+  # ---------------------------------------------------------------------------
+  - name: andys_sli_negocio
+    interval: 15s
+    rules:
+      # Exito de negocio de Agenda (SLO >= 99 %, SLA >= 98 %).
+      - record: andys:agenda_exito:ratio2m
+        expr: |
+          sum(rate(agendamientos_confirmados_total[2m]))
+          /
+          sum(rate(agendamientos_solicitados_total[2m]))
+
+      # Agendamientos confirmados al cliente pero NO guardados, por sucursal.
+      - record: andys:agenda_no_guardados:rate2m
+        expr: |
+          clamp_min(
+            sum by (sucursal) (rate(agendamientos_solicitados_total[2m]))
+            - sum by (sucursal) (rate(agendamientos_confirmados_total[2m])), 0)
+
+      # Oportunidades del CRM vinculadas a un cliente / creadas.
+      - record: andys:crm_vinculacion:ratio2m
+        expr: |
+          sum(rate(oportunidades_vinculadas_total[2m]))
+          /
+          sum(rate(oportunidades_creadas_total[2m]))
+
+      # Pagos fallidos (rechazado + error) / pagos totales. Normal: ~4 %.
+      - record: andys:pagos_fallidos:ratio2m
+        expr: |
+          sum(rate(pagos_total{resultado=~"rechazado|error"}[2m]))
+          /
+          sum(rate(pagos_total[2m]))
+
+  # ---------------------------------------------------------------------------
+  # Perdida estimada en CLP por minuto (dashboard de Costos y Perdidas).
+  # rate() entrega eventos/segundo; x 60 = eventos/minuto; x valor esperado.
+  # ---------------------------------------------------------------------------
+  - name: andys_perdidas_clp
+    interval: 15s
+    rules:
+      - record: andys:perdida_clp_por_minuto:agenda
+        expr: |
+          clamp_min(
+            sum(rate(agendamientos_solicitados_total[2m]))
+            - sum(rate(agendamientos_confirmados_total[2m])), 0) * 60 * 279720
+
+      - record: andys:perdida_clp_por_minuto:crm
+        expr: |
+          clamp_min(
+            sum(rate(oportunidades_creadas_total[2m]))
+            - sum(rate(oportunidades_vinculadas_total[2m])), 0) * 60 * 186480
+
+      # Solo cuenta lo que excede la tasa normal de rechazo (4 %), y de eso
+      # solo el 22 % que abandona la compra (POST-MORTEM §4.3).
+      - record: andys:perdida_clp_por_minuto:pagos
+        expr: |
+          clamp_min(
+            sum(rate(pagos_total{resultado=~"rechazado|error"}[2m]))
+            - 0.04 * sum(rate(pagos_total[2m])), 0) * 60 * 0.22 * 1132200
+
+      - record: andys:perdida_clp_por_minuto:total
+        expr: |
+          andys:perdida_clp_por_minuto:agenda
+          + andys:perdida_clp_por_minuto:crm
+          + andys:perdida_clp_por_minuto:pagos
+
+  # ---------------------------------------------------------------------------
+  # ALERTAS. Umbrales = SLO (warning) y SLA (critical) del post-mortem §2.3.
+  # "for" evita alertar por un solo punto ruidoso sin perder la deteccion
+  # temprana: todas las alertas de negocio quedan FIRING en <= 2-3 min.
+  # ---------------------------------------------------------------------------
+  - name: andys_alertas
+    rules:
+      # --- Escenario agenda_silenciosa (sin ninguna senal tecnica) ----------
+      - alert: AgendaNoPersisteAgendamientos
+        expr: andys:agenda_exito:ratio2m < 0.98
+        for: 1m
+        labels: {severidad: critical, plataforma: agenda, slo: exito_negocio}
+        annotations:
+          resumen: "Agenda confirma visitas que no guarda ({{ $value | humanizePercentage }} de exito, SLA 98 %)"
+          impacto: "Cada agendamiento perdido vale CLP 279.720 de margen esperado"
+
+      # --- Escenario crm_huerfano ----------------------------------------------
+      - alert: CRMOportunidadesSinCliente
+        expr: andys:crm_vinculacion:ratio2m < 0.98
+        for: 1m
+        labels: {severidad: critical, plataforma: crm, slo: exito_negocio}
+        annotations:
+          resumen: "Oportunidades sin cliente asociado ({{ $value | humanizePercentage }} vinculadas)"
+
+      # --- Escenario gateway_rechazos ------------------------------------------
+      # Normal 4 %; 10 % = 2,5 veces lo normal: ya no es variacion estadistica.
+      - alert: PagosFallidosSobreNormal
+        expr: andys:pagos_fallidos:ratio2m > 0.10
+        for: 1m
+        labels: {severidad: critical, plataforma: pagos, slo: exito_negocio}
+        annotations:
+          resumen: "Pagos fallidos en {{ $value | humanizePercentage }} (normal 4 %)"
+
+      # --- Escenario gateway_lento ---------------------------------------------
+      - alert: ProveedorPagosLento
+        expr: andys:dependencia_latencia_p95:5m{destino="gateway-externo"} > 2
+        for: 1m
+        labels: {severidad: warning, plataforma: pagos, slo: latencia}
+        annotations:
+          resumen: "El proveedor externo responde en p95 {{ $value | humanizeDuration }} (SLO 2 s)"
+
+      - alert: LatenciaP95SobreSLA
+        expr: andys:http_latencia_p95:5m > 3
+        for: 2m
+        labels: {severidad: critical, slo: latencia}
+        annotations:
+          resumen: "{{ $labels.servicio }}: p95 {{ $value | humanizeDuration }} supera el SLA de 3 s"
+
+      # --- Escenario db_lenta ----------------------------------------------------
+      # La BD suma 300-900 ms: el p95 de stock/crm sube de ~5 ms a ~0,9 s
+      # (validado en la simulacion) y queda BAJO el SLO de 2 s: una alerta de
+      # SLO nunca lo veria. Se alerta a 500 ms (100 veces la linea base y el
+      # 25 % del presupuesto de latencia) cuando >= 2 plataformas que usan la
+      # BD se degradan a la vez (patron transversal = dependencia comun).
+      - alert: DegradacionTransversalBD
+        expr: count(andys:http_latencia_p95:5m{servicio=~"stock|agenda|crm|pagos"} > 0.5) >= 2
+        for: 1m
+        labels: {severidad: warning, plataforma: transversal, slo: latencia}
+        annotations:
+          resumen: "{{ $value }} plataformas con p95 > 500 ms a la vez: probable degradacion de la base de datos"
+
+      # Hallazgo de la validacion: el proveedor externo devuelve ~1 % de
+      # errores 502 SIEMPRE ("existen en la vida real"). Pagos hereda ese 1 % y
+      # en operacion normal queda alrededor de 99 %: nunca cumple el SLO 99,5 %.
+      # Alertar sobre el SLO seria ruido permanente (fatiga de alertas), asi
+      # que la alerta usa el SLA (99 %) sostenido 5 min; el panel sigue
+      # pintando amarillo bajo 99,5 % para que el hallazgo quede visible.
+      - alert: DisponibilidadBajoSLA
+        expr: andys:disponibilidad:ratio5m{servicio!="gateway"} < 0.99
+        for: 5m
+        labels: {severidad: warning, slo: disponibilidad}
+        annotations:
+          resumen: "{{ $labels.servicio }}: disponibilidad {{ $value | humanizePercentage }} (SLA 99 %)"
+
+      # --- Infraestructura ---------------------------------------------------------
+      - alert: TargetCaido
+        expr: up == 0
+        for: 1m
+        labels: {severidad: critical, slo: disponibilidad}
+        annotations:
+          resumen: "{{ $labels.job }} {{ $labels.instance }} no responde a Prometheus"
+
+      - alert: CPUAltaInstancia
+        expr: 100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 85
+        for: 5m
+        labels: {severidad: warning, capa: infraestructura}
+        annotations:
+          resumen: "CPU de la EC2 en {{ $value | humanize }} %"
+
+      - alert: MemoriaAltaInstancia
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
+        for: 5m
+        labels: {severidad: warning, capa: infraestructura}
+        annotations:
+          resumen: "Memoria de la EC2 en {{ $value | humanize }} % (riesgo de OOM con 11 contenedores)"
