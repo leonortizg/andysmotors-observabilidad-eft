@@ -6,7 +6,7 @@ ADY1103 Monitoreo y Observabilidad · Duoc UC · Diciembre 2026
 | | |
 |---|---|
 | **Rol** | Ingeniero de Observabilidad e Infraestructura |
-| **Estudiante** | <!-- COMPLETAR: nombre --> |
+| **Estudiante** | Leonardo Ortiz Galvez |
 | **Docente** | Andrés Sánchez |
 | **Entorno** | AWS Academy Learner Lab · `us-east-1` · EC2 `andys-motors` (t3.medium) |
 | **Insumos** | [`POST-MORTEM.md`](https://github.com/asanchezo-duoc/ADY1103-Activities/blob/main/Casos/AndysMotors/eft/POST-MORTEM.md) y [`simular_incidente.py`](https://github.com/asanchezo-duoc/ADY1103-Activities/blob/main/Casos/AndysMotors/eft/scripts/simular_incidente.py) del repositorio del docente |
@@ -29,9 +29,15 @@ En este trabajo **sí se usaron herramientas de Inteligencia Artificial**.
      en un entorno local con las 6 plataformas del caso y Prometheus, lo que permitió calibrar dos umbrales
      (sección 4.5).
   4. Calcular la proyección financiera (`finops/proyeccion_financiera.py`) y redactar el borrador de este informe.
-- **Supervisión humana:** el estudiante ejecutó la implementación en su cuenta de AWS Academy, la simulación
-  del incidente y la captura de **todas** las evidencias (capturas, GIF, correos y bitácora). Revisó cada
-  archivo y cada cifra antes de publicarlos.
+  5. **Capturar las evidencias durante la simulación.** Con la extensión Claude in Chrome, Claude operó pestañas
+     del navegador del estudiante (Grafana, Prometheus y la consola de AWS ya abierta por él) para tomar las
+     capturas y los cuadros con los que armó los GIF (ffmpeg). Después rehízo sus capturas en alta resolución
+     sobre los datos ya guardados de la simulación, con rangos de tiempo fijos. También tapó en las imágenes el
+     correo y el encabezado de la cuenta antes de publicarlas.
+- **Supervisión humana:** el estudiante hizo la implementación en su cuenta de AWS Academy (cambio a t3.medium,
+  Security Group, despliegue del stack, scripts de CloudWatch y etiquetado), lanzó la simulación del incidente,
+  inició sesión en Grafana y capturó el correo de SNS. Revisó cada archivo, cada evidencia y cada cifra antes de
+  publicarlos.
 - **Prompts utilizados:**
   1. *«Necesito ayuda con la siguiente actividad, para ello te dejo el siguiente archivo con instrucciones y
      rúbrica las cuales debemos cumplir al 100 %, este requiere un informe técnico ".md" el cual se compartirá
@@ -43,7 +49,11 @@ En este trabajo **sí se usaron herramientas de Inteligencia Artificial**.
      analizar como contexto las carpetas EXP3/EV3 y EXP4/EV4.»*
   3. *«Para la implementación ya está abierta la consola de AWS, pero esta vez necesitaré tomar las evidencias
      yo mismo.»*
-  <!-- COMPLETAR: agregar aquí cualquier otro prompt que uses después -->
+  4. Consultas puntuales durante la implementación: errores de credenciales vencidas en CloudShell, paneles sin
+     datos antes de generar tráfico y cómo reiniciar el laboratorio sin perder la configuración.
+  5. *«Me complica grabar todo yo, ¿es posible que lo grabes tú? ¿Te hace falta alguna extensión para ello?»* y
+     *«Confirmo lo de la declaración del uso de IA … favor proceder, en Chrome está abierta la conexión de la
+     instancia y el portal de AWS.»*
 
 ---
 
@@ -92,7 +102,9 @@ Este plan implementa las acciones correctivas AC-1 a AC-7 del post-mortem:
 | AC-6 Etiquetado FinOps | Taxonomía EP4 + clave `Incidente` | Auditoría por CLI |
 | AC-7 Proyección financiera | USD 211/mes; evita entre CLP 96 y 124 millones por incidente | Se paga en < 17 días |
 
-<!-- COMPLETAR con la tabla de la sección 4.10: «En la simulación, la solución detectó las 5 fallas en entre X y Y minutos, frente a 3 h 08 min del incidente real.» -->
+**Resultado de la simulación (10-dic-2026):** la solución detectó y notificó por correo las **5 fallas en entre
+20 segundos y 2 min 11 s**. La falla más cara, la agenda silenciosa, se detectó en **1 min 35 s**, frente a las
+3 h 08 min del incidente real (sección 4.10).
 
 ---
 
@@ -435,10 +447,22 @@ notificación: el aviso a soporte lo entrega CloudWatch + SNS, que no depende de
 | Suscripción SNS confirmada | Alarmas configuradas |
 |---|---|
 | ![SNS](evidencias/capturas/E07_sns_suscripcion_confirmada.png) | ![Alarmas](evidencias/capturas/E08_alarmas_configuradas.png) |
-| **Alarma principal en `ALARM` durante la simulación** | **Correo recibido por soporte** |
+| **Alarma principal: período en `ALARM` (franja roja, 15:23 → 16:10 UTC)** | **Correo recibido por soporte** |
 | ![ALARM](evidencias/capturas/E09_alarma_agenda_in_alarm.png) | ![Correo](evidencias/capturas/E10_correo_sns_alarm.png) |
+| **Correo `ALARM` de la alarma de BD (detalle)** | **Correo `OK` de cierre (pagos)** |
+| ![Correo ALARM BD](evidencias/capturas/E10b_correo_alarm_bd_detalle.png) | ![Correo OK](evidencias/capturas/E10c_correo_ok_pagos.png) |
+
+La bandeja de soporte (E10) muestra los **10 correos** del incidente: 5 `ALARM` (12:23 a 12:46) y 5 `OK` (13:01 a
+13:10), en el mismo orden en que la bitácora activó y desactivó cada falla. El correo de E10b incluye todo lo que
+soporte necesita para actuar sin abrir la consola: severidad y acción en la descripción
+(«ALTA · Latencia p95 de Stock > 500 ms … Revisar consultas en la primaria»), los datapoints que cruzaron el
+umbral (870 ms frente a 500 ms) y el enlace directo a la alarma.
 
 ![Prometheus: alertas en FIRING](evidencias/capturas/E11_prometheus_alerts_firing.png)
+
+E11 consulta `ALERTS{alertstate="firing"}` en el instante 15:48 UTC (12:48 en Chile): ese minuto estaban
+disparadas las alertas de las 5 fallas, más `LatenciaP95SobreSLA` de gateway y pagos. Abajo, la cantidad de
+alertas activas a lo largo de la simulación.
 
 ### 4.7 Dashboards
 
@@ -465,6 +489,8 @@ separa del resto y la CPU **no cambia**: la infraestructura «sana» no explicab
 #### Dashboard 2 · Negocio (gerencia comercial)
 
 ![Dashboard de Negocio](evidencias/gifs/G2_dashboard_negocio.gif)
+
+![Dashboard de Negocio con CRM y pagos](evidencias/gifs/G2b_dashboard_negocio_crm_pagos.gif)
 
 Es el panel que habría detectado el incidente a las 10:13: «¿Se guardan las visitas agendadas?» pasa de verde a
 **rojo** en un minuto, la línea de visitas guardadas cae a cero mientras las solicitadas siguen subiendo y el bar
@@ -524,17 +550,17 @@ sequenceDiagram
   SNS->>Sop: «ALARM: AndysMotors-Agenda-Silenciosa»
 ```
 
-| Paso | Evidencia | Hora |
+| Paso | Hora (UTC · Chile) | Evidencia |
 |---|---|---|
-| ① Bitácora: `agenda_silenciosa ON` | ![](evidencias/capturas/T1_bitacora_agenda_on.png) | <!-- COMPLETAR hh:mm:ss --> |
-| ② Línea de log JSON en el stream `agenda` | ![](evidencias/capturas/T2_log_evento_descartado.png) | |
-| ③ Métrica `AgendamientosDescartados` subiendo | ![](evidencias/capturas/T3_metrica_personalizada.png) | |
-| ④ Alarma `OK → ALARM` (historial) | ![](evidencias/capturas/T4_alarma_historial.png) | |
-| ⑤ Correo SNS recibido | ![](evidencias/capturas/E10_correo_sns_alarm.png) | |
-| ⑥ Rollback (`OFF`) y alarma `ALARM → OK` con correo de cierre | ![](evidencias/capturas/T6_alarma_ok_correo.png) | |
+| ① `agenda_silenciosa ON` (bitácora de `simular_incidente.py`) | 15:22:07 · 12:22:07 | ![T1](evidencias/capturas/T1_bitacora_terminal.png) · [CSV](evidencias/bitacora/bitacora_incidente_20261210-151007.csv) |
+| ② Primera línea de log `"agendamiento descartado sin persistir"` en el stream `agenda` (sucursal Concepción) | 15:22:11 · 12:22:11 | ![T2](evidencias/capturas/T2_log_evento_descartado.png) |
+| ③ La métrica personalizada `AndysMotors/AgendamientosDescartados` pasa de 0 a ~29 por minuto | minuto 15:22 | ![T3](evidencias/capturas/T3_metrica_personalizada.png) |
+| ④ La alarma pasa de `OK` a `In alarm` y ejecuta la acción SNS sobre `andysmotors-alertas` | 15:23:42 / 15:23:43 | ![T4](evidencias/capturas/T4_alarma_historial.png) |
+| ⑤ Llega el correo «ALARM: AndysMotors-Agenda-Silenciosa» a soporte (bandeja: 12:23) | 15:23 · 12:23 | ![Correo](evidencias/capturas/E10_correo_sns_alarm.png) |
+| ⑥ Rollback (`OFF` 16:08:27): la alarma vuelve a `OK` a las 16:10:42 y SNS envía el correo de cierre | 16:10:42 / 16:10:43 | ![T6](evidencias/capturas/T6_alarma_ok_historial.png) |
 
-**Latencia del pipeline** (② → ⑤): <!-- COMPLETAR: X min Y s -->. Está dominada por el período de 60 s del filtro
-métrico y el intervalo de envío del agente.
+**Latencia del pipeline** (② → ⑤): **1 min 32 s** desde la primera línea de log hasta la notificación. La domina el
+período de 60 s del filtro métrico, más el intervalo de envío del agente (~5 s) y la evaluación de la alarma.
 
 ### 4.9 Estrategia FinOps
 
@@ -557,6 +583,28 @@ EBS, Security Group, 2 Log Groups, tópico SNS y las 5 alarmas (cada una con su 
 CloudWatch no admiten etiquetas: se gobiernan por la convención de nombre `AndysMotors-<Propósito>`. El mismo
 script fija la **retención de 7 días** en ambos Log Groups (en la EP4 había un hallazgo de un grupo «sin
 expiración»).
+
+Salida de [`finops/auditoria_tags.sh`](finops/auditoria_tags.sh), ejecutado en la EC2 con el rol de la instancia
+(08-dic-2026):
+
+```text
+ESTADO     RECURSO                                                        DETALLE
+CUMPLE     alarm:AndysMotors-Agenda-Silenciosa                            CC-TI-OBS-001
+CUMPLE     alarm:AndysMotors-BD-Degradacion-Latencia                      CC-TI-OBS-001
+CUMPLE     alarm:AndysMotors-CRM-Oportunidades-Sin-Cliente                CC-TI-OBS-001
+CUMPLE     alarm:AndysMotors-FinOps-Costo-PutMetricData                   CC-TI-OBS-001
+CUMPLE     alarm:AndysMotors-Pagos-Latencia-p95                           CC-TI-OBS-001
+CUMPLE     alarm:AndysMotors-Pagos-Rechazos-Anomalos                      CC-TI-OBS-001
+CUMPLE     instance/i-0fc4faafb857bc73e                                   CC-TI-APP-002
+CUMPLE     security-group/sg-0d9309ec77526238e                            CC-TI-APP-002
+CUMPLE     volume/vol-0ce160b7d65563c15                                   CC-TI-APP-002
+CUMPLE     log-group:/andysmotors/plataformas                             CC-TI-OBS-001
+CUMPLE     log-group:/andysmotors/prometheus                              CC-TI-OBS-001
+CUMPLE     andysmotors-alertas                                            CC-TI-OBS-001
+CUMPLE     andysmotors-finops-alertas                                     CC-TI-OBS-001
+
+Recursos del caso que cumplen la taxonomia: 13
+```
 
 ![Auditoría de etiquetas por CLI](evidencias/capturas/E13_auditoria_tags_cli.png)
 
@@ -617,20 +665,26 @@ mitigación*:
 ### 4.10 Evidencias dinámicas y tiempos de detección
 
 Simulación completa del incidente con `simular_incidente.py` (velocidad x6, ~62 min), ejecutada el
-<!-- COMPLETAR: fecha y hora de inicio -->. Bitácora: [`evidencias/bitacora/`](evidencias/bitacora/).
+**10-dic-2026 de 12:10:07 a 13:11:49 (hora de Chile; 15:10:07 UTC)**. Bitácora: [`evidencias/bitacora/bitacora_incidente_20261210-151007.csv`](evidencias/bitacora/bitacora_incidente_20261210-151007.csv) (las horas `ON` de la tabla salen de ella).
 
 **Tiempo de detección de cada falla** (generado con [`scripts/medir_deteccion.py`](scripts/medir_deteccion.py)
 a partir de la bitácora, la serie `ALERTS` de Prometheus y el historial de alarmas de CloudWatch):
 
-<!-- COMPLETAR: pegar aquí la tabla que imprime medir_deteccion.py -->
+| Falla (escenario) | ON (hora Chile) · hora del incidente | Alerta Prometheus/Grafana | Detección Prometheus | Alarma CloudWatch + SNS | Detección CloudWatch + correo | Sin detectar el 14-nov* | Vuelta a OK tras el OFF |
+|---|---|---|---:|---|---:|---:|---:|
+| `agenda_silenciosa` | 12:22:07 · [10:12] | `AgendaNoPersisteAgendamientos` | 1 min 23 s | `AndysMotors-Agenda-Silenciosa` | **1 min 35 s** | 188 min | 2 min 15 s |
+| `db_lenta` | 12:30:57 · [11:05] | `DegradacionTransversalBD` | 1 min 48 s | `AndysMotors-BD-Degradacion-Latencia` | **2 min 11 s** | 135 min | 2 min 41 s |
+| `gateway_lento` | 12:36:47 · [11:40] | `ProveedorPagosLento` | 1 min 43 s | `AndysMotors-Pagos-Latencia-p95` | **1 min 29 s** | 100 min | 2 min 19 s |
+| `crm_huerfano` | 12:41:47 · [12:10] | `CRMOportunidadesSinCliente` | 1 min 28 s | `AndysMotors-CRM-Oportunidades-Sin-Cliente` | **0 min 20 s** | 70 min | 1 min 10 s |
+| `gateway_rechazos` | 12:45:07 · [12:30] | `PagosFallidosSobreNormal` | 1 min 38 s | `AndysMotors-Pagos-Rechazos-Anomalos` | **1 min 44 s** | 50 min | 3 min 24 s |
 
-| Falla (escenario) | ON en la bitácora | Alerta Prometheus/Grafana | Detección Prometheus | Alarma CloudWatch + SNS | Detección CloudWatch | Sin detectar el 14-nov* |
-|---|---|---|---:|---|---:|---:|
-| `agenda_silenciosa` | | `AgendaNoPersisteAgendamientos` | | `AndysMotors-Agenda-Silenciosa` | | 188 min |
-| `db_lenta` | | `DegradacionTransversalBD` | | `AndysMotors-BD-Degradacion-Latencia` | | 135 min |
-| `gateway_lento` | | `ProveedorPagosLento` | | `AndysMotors-Pagos-Latencia-p95` | | 100 min |
-| `crm_huerfano` | | `CRMOportunidadesSinCliente` | | `AndysMotors-CRM-Oportunidades-Sin-Cliente` | | 70 min |
-| `gateway_rechazos` | | `PagosFallidosSobreNormal` | | `AndysMotors-Pagos-Rechazos-Anomalos` | | 50 min |
+- **Detección Prometheus:** primer punto con `ALERTS{alertstate="firing"}` (resolución de 15 s). Las alertas usan
+  `for: 1m`, por lo que el **panel** de Grafana cambia de color alrededor de un minuto antes.
+- **Detección CloudWatch:** transición `OK → In alarm` del historial de cada alarma. La acción SNS (el correo) se
+  ejecutó en el mismo segundo o el siguiente en los 5 casos.
+- **Media de detección con notificación:** **1 min 28 s**, dentro del objetivo de detección de ≤ 5 min de mi EP1.
+- La alarma del CRM detecta en 20 s porque el evento ocurre en cada oportunidad nueva y el filtro métrico lo
+  convierte en datapoint dentro del primer minuto.
 
 \* Minutos desde que la falla se encendió hasta la detección por el reclamo de la sucursal Maipú (13:20), con 0
 alertas automáticas. Los tiempos de la solución son minutos **reales** de reloj: las ventanas de las alertas
@@ -641,11 +695,15 @@ la detección tardaría lo mismo.
 
 | Evidencia | Archivo |
 |---|---|
-| Dashboard de Infraestructura antes, durante y después de `db_lenta` / `gateway_lento` | [G1](evidencias/gifs/G1_dashboard_infraestructura.gif) |
-| Dashboard de Negocio durante `agenda_silenciosa` y `crm_huerfano` | [G2](evidencias/gifs/G2_dashboard_negocio.gif) |
-| Dashboard de Costos y Pérdidas acumulando pérdida | [G3](evidencias/gifs/G3_dashboard_costos_perdidas.gif) |
-| Dashboard unificado de CloudWatch con alarmas cambiando de estado | [G4](evidencias/gifs/G4_cloudwatch_dashboard_unificado.gif) |
-| <!-- COMPLETAR (opcional): video completo en YouTube o Drive si supera el límite de GitHub --> | |
+| Dashboard de Infraestructura antes, durante y después de `db_lenta` / `gateway_lento` (12:28 → 13:08) | [G1](evidencias/gifs/G1_dashboard_infraestructura.gif) |
+| Dashboard de Negocio durante `agenda_silenciosa` (12:19 → 12:25) | [G2](evidencias/gifs/G2_dashboard_negocio.gif) |
+| Dashboard de Negocio durante `crm_huerfano` y `gateway_rechazos` (12:39 → 12:48) | [G2b](evidencias/gifs/G2b_dashboard_negocio_crm_pagos.gif) |
+| Dashboard de Costos y Pérdidas acumulando pérdida (12:15 → 13:15) | [G3](evidencias/gifs/G3_dashboard_costos_perdidas.gif) |
+| Dashboard unificado de CloudWatch acumulando eventos perdidos de 12:20 a 13:20 | [G4](evidencias/gifs/G4_cloudwatch_dashboard_unificado.gif) |
+
+Cada GIF recorre los datos guardados de la simulación: todos los cuadros muestran el mismo dashboard, con el fin del
+rango de tiempo adelantado entre 1 y 10 minutos por cuadro. El rango visible aparece arriba a la derecha de cada
+cuadro. Los cuadros se capturaron a la resolución nativa de la pantalla (1544 px de ancho).
 
 ---
 
@@ -655,7 +713,7 @@ la detección tardaría lo mismo.
 indicadores técnicos estaban en verde mientras la empresa perdía CLP 154 millones. En la simulación, la falla
 más cara (`agenda_silenciosa`) **no movió ninguna métrica técnica**: solo la comparación «solicitadas vs.
 guardadas» la revela. La alerta `AgendaNoPersisteAgendamientos` y la alarma `AndysMotors-Agenda-Silenciosa`
-la detectan en minutos, frente a las 3 h 08 min del incidente real.
+la detectaron en **1 min 23 s** y **1 min 35 s** (con el correo a soporte), frente a las 3 h 08 min del incidente real.
 
 **2. Los tres tipos de monitoreo se necesitan entre sí.** El monitoreo de infraestructura localizó `db_lenta` y
 `gateway_lento` y descartó la CPU como causa. El de negocio detectó las fallas «silenciosas». El de costos
