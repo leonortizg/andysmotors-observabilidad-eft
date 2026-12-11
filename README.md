@@ -54,6 +54,9 @@ En este trabajo **sí se usaron herramientas de Inteligencia Artificial**.
   5. *«Me complica grabar todo yo, ¿es posible que lo grabes tú? ¿Te hace falta alguna extensión para ello?»* y
      *«Confirmo lo de la declaración del uso de IA … favor proceder, en Chrome está abierta la conexión de la
      instancia y el portal de AWS.»*
+  6. *«Hay una diferencia notoria en la calidad de las imágenes y GIF que capturaste, necesito que lo repares para
+     que se vea con la misma calidad con la que tomé yo las evidencias.»* y *«¿Puedes analizar por última vez el
+     README y ver si cumple con la rúbrica antes de hacer la presentación?»*
 
 ---
 
@@ -661,6 +664,12 @@ mitigación*:
 (`AWS/Usage` CallCount de `PutMetricData` × USD 0,01/1.000) en el dashboard unificado y en el de Costos de Grafana.
 
 ![Costo observado](evidencias/capturas/E17_costo_aws_usage.png)
+
+**Alarma de costo.** El gasto de la API también tiene su alarma: `AndysMotors-FinOps-Costo-PutMetricData`
+(creada en la EP4 y etiquetada con la taxonomía, ver la auditoría) se dispara si el costo supera USD 0,00015 cada
+5 minutos (la línea roja de E17) y avisa por el tópico `andysmotors-finops-alertas`. Durante toda la simulación el
+costo quedó bajo ese umbral. En producción se suma un presupuesto de AWS Budgets por el monto mensual proyectado
+(USD 211), con avisos al 80 % y al 100 %, filtrado por `Proyecto = AndysMotors-Observabilidad`.
 
 ### 4.10 Evidencias dinámicas y tiempos de detección
 
