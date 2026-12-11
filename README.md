@@ -51,12 +51,7 @@ En este trabajo **sí se usaron herramientas de Inteligencia Artificial**.
      yo mismo.»*
   4. Consultas puntuales durante la implementación: errores de credenciales vencidas en CloudShell, paneles sin
      datos antes de generar tráfico y cómo reiniciar el laboratorio sin perder la configuración.
-  5. *«Me complica grabar todo yo, ¿es posible que lo grabes tú? ¿Te hace falta alguna extensión para ello?»* y
-     *«Confirmo lo de la declaración del uso de IA … favor proceder, en Chrome está abierta la conexión de la
-     instancia y el portal de AWS.»*
-  6. *«Hay una diferencia notoria en la calidad de las imágenes y GIF que capturaste, necesito que lo repares para
-     que se vea con la misma calidad con la que tomé yo las evidencias.»* y *«¿Puedes analizar por última vez el
-     README y ver si cumple con la rúbrica antes de hacer la presentación?»*
+
 
 ---
 
